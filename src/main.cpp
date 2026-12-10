@@ -6,101 +6,64 @@
 #include "SFML/Graphics/RenderWindow.hpp"
 #include "SFML/Graphics/Text.hpp"
 
-
-/*
- * TODO: Clean up the code because right now this is just a work in progress mess. God bless C++.
- * TODO: Snake Body: Store the snake as a list of (x, y) coordinates where index 0 is the head.
- * TODO: Movement: On each tick, add a new head position in the current direction and remove the last tail segment—unless the snake eats food, in which case you keep the tail so it grows.
- * TODO: Input Guard: Listen for arrow or WASD keys, and block direct 180-degree reversals (like going left immediately while moving right) so the snake does not instantly run into its own neck.
- **/
-
 constexpr int rows{20};
 constexpr int cols{20};
 constexpr int cell_size{20};
 
-
-enum class Direction {
-    Left,
-    Right,
-    Up,
-    Down,
-    None
-};
-
-struct Point {
-    float x{x * cell_size};
-    float y{y * cell_size};
-
-    Point(float x, float y) : x{x * cell_size}, y{y * cell_size} {
-    }
-};
-
-
-static float get_delta_time(sf::Clock& clock) {
-    return clock.restart().asSeconds();
+namespace {
+    enum class Direction {
+        Left = -1,
+        Right = 1,
+        Up = -2,
+        Down = 2
+    };
 }
 
-
-void move_apple(sf::RectangleShape& apple) {
+static void move_apple(sf::RectangleShape& apple) {
     auto x = static_cast<float>((rand() % cols) * cell_size);
     auto y = static_cast<float>((rand() % rows) * cell_size);
     apple.setPosition({x, y});
 }
 
-
-static sf::Vector2i get_direction(Direction& direction) {
-    sf::Vector2i movement_direction{0, 0};
-    switch (direction) {
-        case Direction::Left:
-            movement_direction = {-1, 0};
-            break;
-        case Direction::Right:
-            movement_direction = {1, 0};
-            break;
-        case Direction::Up:
-            movement_direction = {0, -1};
-            break;
-        case Direction::Down:
-            movement_direction = {0, 1};
-            break;
-        default:
-            break;
-    }
-    return movement_direction;
-}
-
-
 int main() {
-
-
     uint16_t window_width       = cols * cell_size;
     uint16_t window_height      = rows * cell_size;
+
+    static bool game_over = false;
 
     sf::RenderWindow window(sf::VideoMode({window_width, window_height}), "My window");
     window.setVerticalSyncEnabled(true);
     window.setFramerateLimit(10);
 
+    int score_value = 0;
+    const sf::Font arial(ASSETS_PATH "fonts/arial.ttf");
+    sf::Text score_text(arial);
+    score_text.setCharacterSize(18);
+    score_text.setPosition({20, 20});
+    score_text.setFillColor(sf::Color::Yellow);
+    score_text.setString("Score: 0");
 
+    auto snake_element = sf::RectangleShape({cell_size, cell_size});
+    snake_element.setFillColor(sf::Color::Green);
 
-    std::vector<std::unique_ptr<sf::Drawable>> drawables;
-    auto square = std::make_unique<sf::RectangleShape>(sf::Vector2f(cell_size, cell_size));
-    square->setFillColor(sf::Color::Green);
-    Point start_point = {1, 1};
-    square->setPosition({start_point.x, start_point.y});
-    sf::RectangleShape* snake_head = square.get();
-    drawables.push_back(std::move(square));
+    std::vector<std::unique_ptr<sf::RectangleShape>> snake_elements;
 
+    constexpr int start_length = 5;
+    constexpr sf::Vector2f start_position = {5 * cell_size, 5 * cell_size};
+    for (int i = 0; i < start_length; i++) {
+        snake_element.setPosition(start_position);
+        snake_elements.push_back(std::make_unique<sf::RectangleShape>(snake_element));
+    }
 
-    std::vector<std::unique_ptr<sf::Vector2f>> snake_positions;
+    sf::RectangleShape* snake_head = snake_elements.front().get();
+    sf::RectangleShape* snake_tail = snake_elements.back().get();
 
-    auto apple = std::make_unique<sf::RectangleShape>(sf::Vector2f(cell_size, cell_size));
+    const auto apple = std::make_unique<sf::RectangleShape>(sf::Vector2f( cell_size, cell_size ));
     apple->setFillColor(sf::Color::Red);
     move_apple(*apple);
-    std::unique_ptr<sf::RectangleShape>::pointer apple_ptr = apple.get();
-    drawables.push_back(std::move(apple));
 
-    sf::Clock clock;
-    Direction direction{Direction::Right};
+    Direction requested_direction{Direction::Right};
+    Direction current_direction{Direction::Right};
 
     while (window.isOpen()) {
         // Close if close is requested
@@ -109,34 +72,81 @@ int main() {
                 window.close();
         }
 
-        float delta_time = get_delta_time(clock);
+        if (game_over) {
+            return 0;
+        }
+
+        // Out of bounds check
+        if (snake_head->getPosition().x <= 0
+            || snake_head->getPosition().x >= cols * cell_size
+            || snake_head->getPosition().y <= 0
+            || snake_head->getPosition().y >= rows * cell_size
+        ) game_over = true;
 
         if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Right)) {
-            direction = Direction::Right;
+            requested_direction = Direction::Right;
         } else if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Left)) {
-            direction = Direction::Left;
+            requested_direction = Direction::Left;
         } else if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Up)) {
-            direction = Direction::Up;
+            requested_direction = Direction::Up;
         } else if (sf::Keyboard::isKeyPressed(sf::Keyboard::Key::Down)) {
-            direction = Direction::Down;
+            requested_direction = Direction::Down;
         }
 
-        sf::Vector2i movement_direction = get_direction(direction);
-        Point new_position = Point(
-            (snake_head->getPosition().x / cell_size) + movement_direction.x,
-            (snake_head->getPosition().y / cell_size) + movement_direction.y
-        );
-        snake_head->setPosition({new_position.x, new_position.y});
+        // Get the head position
+        const sf::Vector2f head_position = snake_head->getPosition();
+        // Move the tail to the head position + offset
+        snake_tail->setPosition(head_position);
+        // Validate the requested direction to prevent 180 degree turns
+        if (static_cast<int>(requested_direction) != -static_cast<int>(current_direction))
+            current_direction = requested_direction;
 
-        if (snake_head->getPosition() == apple_ptr->getPosition()) {
-            move_apple(*apple_ptr);
+        // calculate the movement vector
+        sf::Vector2f movement_vector{ 0, 0 };
+        switch (current_direction) {
+            case Direction::Left:
+                movement_vector = { -1 * cell_size, 0 };
+                break;
+            case Direction::Right:
+                movement_vector = { 1 * cell_size, 0 };
+                break;
+            case Direction::Up:
+                movement_vector = { 0, -1 * cell_size };
+                break;
+            case Direction::Down:
+                movement_vector = { 0, 1 * cell_size };
+                break;
+            default:
+                break;
+        };
+        snake_tail->move(movement_vector);
+        // Swap places of head and tail within the snake_elements vector
+        std::rotate(snake_elements.rbegin(), snake_elements.rbegin() + 1, snake_elements.rend());
+
+        // Apple collision, so we create a new segment
+        if (snake_head->getPosition() == apple->getPosition() ) {
+            move_apple(*apple);
+            auto new_element = sf::RectangleShape({cell_size, cell_size});
+            new_element.setFillColor(sf::Color::Green);
+            new_element.setPosition(snake_tail->getPosition());
+            snake_elements.push_back(std::make_unique<sf::RectangleShape>(new_element));
+            score_value += 10;
+            std::string score_value_string = std::to_string(score_value);
+            score_text.setString("Score: " + score_value_string);
         }
+
+        // Assign the pointers to correct elements again
+        snake_tail = snake_elements.back().get();
+        snake_head = snake_elements.front().get();
 
         window.clear(sf::Color::Black);
-        for (const auto& drawable : drawables) {
-            window.draw(*drawable);
+        window.draw(*apple);
+
+        for (const auto& element : snake_elements) {
+            window.draw(*element);
         }
 
+        window.draw(score_text); // draw text last so it stays on top
 
         window.display();
     }
